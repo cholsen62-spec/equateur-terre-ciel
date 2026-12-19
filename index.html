@@ -211,7 +211,9 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     "use strict";
-    const CAP_PROXY_BASE = ""; // Mets ici l'URL de ton Cloudflare Worker si déployé
+    // Remplace l'URL ci-dessous par l'adresse exacte de ton Cloudflare Worker (sans / à la fin)
+    const CAP_PROXY_BASE = "https://equateur-cap-proxy.TON-SOUS-DOMAINE.workers.dev";
+
     const CITIES = {
       libreville:   { name: "Libreville",  region: "Estuaire · Gabon",         lat:  0.4162, lon:  9.4673 },
       "port-gentil":{ name: "Port-Gentil", region: "Ogooué-Maritime · Gabon",  lat: -0.7193, lon:  8.7815 },
@@ -227,6 +229,7 @@
     const $ = (id) => document.getElementById(id);
     const wmo = (c) => c === 0 ? ["Ciel dégagé","☀️",""] : [1,2].includes(c) ? ["Peu nuageux","🌤️",""] : c === 3 ? ["Couvert","☁️",""] : [61,63,65,80,81,82].includes(c) ? ["Pluie","🌧️","warn"] : [95,96,99].includes(c) ? ["Orage","⛈️","alert"] : ["Variable","🌥️",""];
     const getJSON = async (u) => { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); };
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;" }[m]));
 
     let map, satLayer, radarLayer, covLayer, quakeGroup, marker, activeLayer = "base";
     function initMap() {
@@ -312,8 +315,8 @@
         $("q-list").innerHTML = feats.length ? "" : `<div class="item">Aucun séisme M ≥ 1.0 sur 30 jours.</div>`;
         feats.slice(0, 20).forEach((f) => {
           const [lon, lat, depth] = f.geometry.coordinates, mag = Number(f.properties.mag ?? 0);
-          L.circleMarker([lat, lon], { radius: Math.max(5, mag * 2), color: mag >= 5 ? "#dc2626" : "#009e60", fillOpacity: .7 }).addTo(quakeGroup).bindPopup(`M ${mag} — ${f.properties.place}`);
-          $("q-list").innerHTML += `<div class="item"><strong>M ${mag} — ${f.properties.place || "Lieu inconnu"}</strong><div style="font-size:12px;color:var(--muted);">${new Date(f.properties.time).toLocaleString("fr-FR")} · ${depth} km</div></div>`;
+          L.circleMarker([lat, lon], { radius: Math.max(5, mag * 2), color: mag >= 5 ? "#dc2626" : "#009e60", fillOpacity: .7 }).addTo(quakeGroup).bindPopup(`M ${mag} — ${esc(f.properties.place)}`);
+          $("q-list").innerHTML += `<div class="item"><strong>M ${mag} — ${esc(f.properties.place || "Lieu inconnu")}</strong><div style="font-size:12px;color:var(--muted);">${new Date(f.properties.time).toLocaleString("fr-FR")} · ${depth} km</div></div>`;
         });
         $("st-quakes").textContent = feats.length + " reçus";
       } catch { $("st-quakes").textContent = "Erreur"; }
@@ -321,21 +324,32 @@
 
     async function loadCAP() {
       const b = CAP_PROXY_BASE.replace(/\/+$/, "");
+      const hasProxy = b && !b.includes("TON-SOUS-DOMAINE");
       const feeds = [
-        ["Gabon", b ? `${b}/cap?source=ga` : "https://cap-sources.s3.amazonaws.com/ga-dgm-fr/rss.xml"],
-        ["Congo", b ? `${b}/cap?source=cg` : "https://dirmet.cg/api/cap/rss.xml"]
+        ["Gabon", hasProxy ? `${b}/cap?source=ga` : "https://cap-sources.s3.amazonaws.com/ga-dgm-fr/rss.xml"],
+        ["Congo", hasProxy ? `${b}/cap?source=cg` : "https://dirmet.cg/api/cap/rss.xml"]
       ];
       $("a-list").innerHTML = "";
       let err = 0;
       for (const [pays, url] of feeds) {
         try {
-          const r = await fetch(url, { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status);
+          const r = await fetch(url, { cache: "no-store" });
+          if (!r.ok) throw new Error("HTTP " + r.status);
           const xml = new DOMParser().parseFromString(await r.text(), "text/xml");
+          if (xml.querySelector("parsererror")) throw new Error("XML invalide");
           const items = [...xml.querySelectorAll("item, entry")];
           $("a-list").innerHTML += items.length
-            ? items.slice(0, 5).map((i) => `<div class="item warn"><strong>${pays} — ${i.querySelector("title")?.textContent || "Avis"}</strong></div>`).join("")
+            ? items.slice(0, 5).map((i) => {
+                const title = esc(i.querySelector("title")?.textContent?.trim() || "Avis");
+                const pub = esc(i.querySelector("pubDate, updated")?.textContent?.trim() || "");
+                return `<div class="item warn"><strong>${pays} — ${title}</strong>${pub ? `<div style="font-size:12px;color:var(--muted);">${pub}</div>` : ""}</div>`;
+              }).join("")
             : `<div class="item">${pays} : flux OK, 0 alerte active.</div>`;
-        } catch (e) { err++; $("a-list").innerHTML += `<div class="item err">${pays} : flux inaccessible (${e.message || "CORS"}).</div>`; }
+        } catch (e) {
+          err++;
+          const hint = hasProxy ? "" : " (Worker non configuré)";
+          $("a-list").innerHTML += `<div class="item err">${pays} : flux inaccessible (${esc(e.message || "CORS")}${hint}).</div>`;
+        }
       }
       $("st-cap").textContent = err === 0 ? "OK" : "CORS / Partiel";
     }
