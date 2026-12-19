@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://cholsen62-spec.github.io/equateur-terre-ciel/sitemap.xml
